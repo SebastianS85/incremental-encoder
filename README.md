@@ -1,69 +1,187 @@
 | Supported Targets | ESP32 | ESP32-C2 | ESP32-C3 | ESP32-C6 | ESP32-H2 | ESP32-P4 | ESP32-S2 | ESP32-S3 |
 | ----------------- | ----- | -------- | -------- | -------- | -------- | -------- | -------- | -------- |
 
-# Blink Example
+# Incremental Encoder Component for ESP-IDF
 
-(See the README.md file in the upper level 'examples' directory for more information about examples.)
+A robust, interrupt-driven rotary encoder library for ESP32 series microcontrollers with optional push button support.
 
-This example demonstrates how to blink a LED by using the GPIO driver or using the [led_strip](https://components.espressif.com/component/espressif/led_strip) library if the LED is addressable e.g. [WS2812](https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf). The `led_strip` library is installed via [component manager](main/idf_component.yml).
+## Features
 
-## How to Use Example
+- ✅ **Interrupt-driven quadrature decoding** using state table for reliable direction detection
+- ✅ **Queue-based architecture** - minimal ISR processing prevents system crashes on fast rotation
+- ✅ **Hardware debouncing** via state table validation
+- ✅ **Detent counting** - one count per mechanical click (4 quadrature transitions)
+- ✅ **Optional push button** with configurable debounce timing
+- ✅ **Reusable component** - clean API for easy integration
+- ✅ **No external components required** - uses internal pull-ups
 
-Before project configuration and build, be sure to set the correct chip target using `idf.py set-target <chip_name>`.
+## Hardware Setup
 
-### Hardware Required
+### Required Connections
 
-* A development board with normal LED or addressable LED on-board (e.g., ESP32-S3-DevKitC, ESP32-C6-DevKitC etc.)
-* A USB cable for Power supply and programming
+```
+Rotary Encoder       ESP32
+--------------      -------
+CLK (A)      →      GPIO 21
+DT (B)       →      GPIO 20
+SW (Button)  →      GPIO 35 (optional)
+GND          →      GND
+```
 
-See [Development Boards](https://www.espressif.com/en/products/devkits) for more information about it.
+**Note:** The component uses internal pull-up resistors. No external resistors or level shifters needed for standard 3.3V encoders.
 
-### Configure the Project
+### Compatible Encoders
 
-Open the project configuration menu (`idf.py menuconfig`).
+- Mechanical rotary encoders with quadrature output
+- KY-040 rotary encoder modules
+- Most standard incremental encoders with open-collector/open-drain outputs
 
-In the `Example Configuration` menu:
+## Software Setup
 
-* Select the LED type in the `Blink LED type` option.
-  * Use `GPIO` for regular LED
-  * Use `LED strip` for addressable LED
-* If the LED type is `LED strip`, select the backend peripheral
-  * `RMT` is only available for ESP targets with RMT peripheral supported
-  * `SPI` is available for all ESP targets
-* Set the GPIO number used for the signal in the `Blink GPIO number` option.
-* Set the blinking period in the `Blink period in ms` option.
+### Installation
 
-### Build and Flash
+1. Copy the `components/incremental_encoder` directory to your project's `components/` folder
+2. Add the component to your main `CMakeLists.txt`:
 
-Run `idf.py -p PORT flash monitor` to build, flash and monitor the project.
+```cmake
+idf_component_register(SRCS "main.c"
+                       INCLUDE_DIRS "."
+                       REQUIRES incremental_encoder)
+```
 
-(To exit the serial monitor, type ``Ctrl-]``.)
+### Basic Usage
 
-See the [Getting Started Guide](https://docs.espressif.com/projects/esp-idf/en/latest/get-started/index.html) for full steps to configure and use ESP-IDF to build projects.
+```c
+#include "incremental_encoder.h"
+
+void app_main(void)
+{
+    // Configure encoder
+    incremental_encoder_config_t config = {
+        .pin_a = 21,
+        .pin_b = 20,
+        .button_pin = 35,           // Set to -1 if not used
+        .button_debounce_ms = 50
+    };
+    
+    // Initialize
+    incremental_encoder_init(&config);
+    
+    // Read count anytime
+    int32_t count = incremental_encoder_get_count();
+    
+    // Reset counter
+    incremental_encoder_reset();
+    
+    // Set specific value
+    incremental_encoder_set_count(100);
+}
+```
+
+## API Reference
+
+### Configuration Structure
+
+```c
+typedef struct {
+    gpio_num_t pin_a;               // Encoder channel A pin
+    gpio_num_t pin_b;               // Encoder channel B pin
+    gpio_num_t button_pin;          // Button pin (-1 to disable)
+    uint32_t button_debounce_ms;    // Button debounce time in ms
+} incremental_encoder_config_t;
+```
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| `incremental_encoder_init(config)` | Initialize encoder with configuration |
+| `incremental_encoder_get_count()` | Get current count value |
+| `incremental_encoder_set_count(value)` | Set count to specific value |
+| `incremental_encoder_reset()` | Reset count to zero |
+
+## How It Works
+
+### State Table Decoding
+
+The component uses a 16-entry lookup table for quadrature decoding:
+
+- Combines previous and current pin states into 4-bit index
+- Returns +1 for clockwise, -1 for counter-clockwise, 0 for invalid transitions
+- Automatically filters electrical noise and bounce
+
+### Queue-Based Processing
+
+- **ISR**: Only reads pins and queues state changes (fast, safe)
+- **Task**: Processes state table, counts transitions, updates counter
+- **Result**: No ISR overload, even with very fast rotation
+
+### Detent Counting
+
+- Counts 4 quadrature transitions per detent
+- One increment/decrement per mechanical click
+- Prevents multiple counts from electrical bounce
+
+## Build and Flash
+
+```bash
+# Set target (example for ESP32-S3)
+idf.py set-target esp32s3
+
+# Build project
+idf.py build
+
+# Flash and monitor
+idf.py -p COM3 flash monitor
+```
 
 ## Example Output
 
-As you run the example, you will see the LED blinking, according to the previously defined period. For the addressable LED, you can also change the LED color by setting the `led_strip_set_pixel(led_strip, 0, 16, 16, 16);` (LED Strip, Pixel Number, Red, Green, Blue) with values from 0 to 255 in the [source file](main/blink_example_main.c).
-
-```text
-I (315) example: Example configured to blink addressable LED!
-I (325) example: Turning the LED OFF!
-I (1325) example: Turning the LED ON!
-I (2325) example: Turning the LED OFF!
-I (3325) example: Turning the LED ON!
-I (4325) example: Turning the LED OFF!
-I (5325) example: Turning the LED ON!
-I (6325) example: Turning the LED OFF!
-I (7325) example: Turning the LED ON!
-I (8325) example: Turning the LED OFF!
 ```
-
-Note: The color order could be different according to the LED model.
-
-The pixel number indicates the pixel position in the LED strip. For a single LED, use 0.
+I (320) main: Starting Incremental Encoder Application
+I (330) incremental_encoder: Configuring incremental encoder on pins 21 and 20
+I (340) incremental_encoder: Configuring encoder button on pin 35
+I (350) incremental_encoder: Incremental encoder initialized successfully
+I (1240) main: Encoder count: 1
+I (1580) main: Encoder count: 2
+I (2120) main: Encoder count: 3
+I (2890) main: Encoder count: 2
+I (3450) main: Button pressed - Counter reset!
+```
 
 ## Troubleshooting
 
-* If the LED isn't blinking, check the GPIO or the LED type selection in the `Example Configuration` menu.
+### Counter not changing
+- Verify pin connections
+- Check encoder is powered (if active)
+- Swap pin A and B if direction is inverted
 
-For any technical queries, please open an [issue](https://github.com/espressif/esp-idf/issues) on GitHub. We will get back to you soon.
+### Too many counts per click
+- Adjust transitions-per-detent (currently 4)
+- Some encoders use 2 transitions per detent
+
+### System crashes on fast rotation
+- Already handled by queue architecture
+- Increase queue size in `incremental_encoder.c` if needed (currently 20)
+
+### Button not working
+- Ensure `button_pin` is not -1
+- Check button is connected between pin and GND
+- Increase debounce time if needed
+
+## Pin Configuration
+
+Pins are configurable via the config structure. Default example uses:
+- GPIO 21: Encoder A
+- GPIO 20: Encoder B  
+- GPIO 35: Button (input-only on some ESP32 variants)
+
+**Note:** GPIO 35-39 are input-only on ESP32, but work fine for this application.
+
+## License
+
+This project is in the Public Domain (or CC0 licensed, at your option).
+
+## Contributing
+
+Contributions welcome! Please open an issue or pull request on GitHub.
